@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>DeepSeek智能写作助手</title>
+    <style>
+        *{margin:0;padding:0;box-sizing:border-box;}
+        :root{
+            --bg:#f5f5f5;
+            --boxbg:#fff;
+            --user:#007aff;
+            --ai:#ffffff;
+            --text:#333;
+            --border:#eee;
+        }
+        .dark{
+            --bg:#1a1a1a;
+            --boxbg:#252525;
+            --user:#2586ff;
+            --ai:#333;
+            --text:#eee;
+            --border:#444;
+        }
+        body{
+            font-family: system-ui;
+            background:var(--bg);
+            color:var(--text);
+            height:100vh;
+            display:flex;
+            flex-direction:column;
+            transition:0.3s;
+        }
+        .top-bar{
+            display:flex;
+            justify-content:space-between;
+            align-items:center;
+            padding:12px 15px;
+            background:var(--boxbg);
+            border-bottom:1px solid var(--border);
+        }
+        .sel{
+            padding:4px 8px;
+            border-radius:6px;
+            border:1px solid var(--border);
+            background:var(--boxbg);
+            color:var(--text);
+        }
+        .theme-btn{
+            border:none;
+            background:none;
+            font-size:16px;
+        }
+        .chat-box{
+            flex:1;
+            padding:10px;
+            overflow:auto;
+        }
+        .msg-user{
+            background:var(--user);
+            color:#fff;
+            padding:10px 14px;
+            border-radius:15px 15px 2px 15px;
+            max-width:88%;
+            margin:8px 0 8px auto;
+            white-space:pre-wrap;
+        }
+        .msg-ai{
+            background:var(--ai);
+            padding:10px 14px;
+            border-radius:15px 15px 15px 2px;
+            max-width:88%;
+            margin:8px 0;
+            border:1px solid var(--border);
+            white-space:pre-wrap;
+        }
+        .input-area{
+            display:flex;
+            padding:10px;
+            background:var(--boxbg);
+            border-top:1px solid var(--border);
+            gap:8px;
+        }
+        textarea{
+            flex:1;
+            border:1px solid var(--border);
+            border-radius:20px;
+            padding:10px 15px;
+            outline:none;
+            resize:none;
+            font-size:15px;
+            height:50px;
+            background:var(--boxbg);
+            color:var(--text);
+        }
+        button{
+            border:none;
+            background:#007aff;
+            color:#fff;
+            border-radius:50%;
+            width:50px;
+            height:50px;
+            font-size:18px;
+        }
+        .loading{text-align:center;margin:10px;color:#888;}
+        .clear-btn{margin:0 10px;color:#007aff;}
+    </style>
+</head>
+<body>
+    <div class="top-bar">
+        <select class="sel" id="modelSel">
+            <option value="deepseek-chat">通用对话</option>
+            <option value="deepseek-coder">代码写作</option>
+            <option value="deepseek-writer">专业写作</option>
+        </select>
+        <span class="clear-btn" onclick="clearChat()">清空对话</span>
+        <button class="theme-btn" onclick="switchTheme()">🌓</button>
+    </div>
+    <div class="chat-box" id="chatBox"></div>
+    <div class="input-area">
+        <textarea id="inputText" placeholder="输入文案、作文、文案、演讲稿一键创作..."></textarea>
+        <button onclick="sendMsg()">发送</button>
+    </div>
+
+<script>
+// 仅填写你的代理地址即可
+const PROXY_URL = "https://proud-hill-9bbd.1822875997.workers.dev";
+let chatHistory = [];
+let nowAiDom = null;
+
+// 深浅色切换
+function switchTheme(){
+    document.body.classList.toggle("dark");
+}
+
+// 清空对话
+function clearChat(){
+    document.getElementById("chatBox").innerHTML="";
+    chatHistory=[];
+}
+
+// 添加消息
+function addMsg(text,isUser){
+    let div=document.createElement("div");
+    div.className=isUser?"msg-user":"msg-ai";
+    div.innerText=text;
+    document.getElementById("chatBox").appendChild(div);
+    document.getElementById("chatBox").scrollTop=document.getElementById("chatBox").scrollHeight;
+    return div;
+}
+
+// 流式发送
+async function sendMsg(){
+    let text=inputText.value.trim();
+    if(!text)return;
+    addMsg(text,true);
+    inputText.value="";
+    chatHistory.push({role:"user",content:text});
+    nowAiDom=addMsg("",false);
+    let model=document.getElementById("modelSel").value;
+
+    try{
+        let res=await fetch(`${PROXY_URL}/v1/chat/completions`,{
+            method:"POST",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({
+                model:model,
+                messages:chatHistory,
+                stream:true
+            })
+        });
+        const reader=res.body.getReader();
+        const decoder=new TextDecoder();
+        let fullText="";
+        while(true){
+            const {done,value}=await reader.read();
+            if(done)break;
+            let chunk=decoder.decode(value);
+            let lines=chunk.split("\n").filter(item=>item&&item!="data: [DONE]");
+            lines.forEach(line=>{
+                let jsonStr=line.replace("data: ","");
+                try{
+                    let json=JSON.parse(jsonStr);
+                    let word=json.choices[0].delta.content||"";
+                    fullText+=word;
+                    nowAiDom.innerText=fullText;
+                    document.getElementById("chatBox").scrollTop=document.getElementById("chatBox").scrollHeight;
+                }catch(e){}
+            })
+        }
+        chatHistory.push({role:"assistant",content:fullText});
+    }catch(e){
+        nowAiDom.innerText="请求失败，请检查代理地址与网络";
+    }
+}
+
+//回车发送
+inputText.addEventListener("keydown",e=>{
+    if(e.key==="Enter"&&!e.shiftKey){
+        e.preventDefault();
+        sendMsg();
+    }
+})
+</script>
+</body>
+</html>
